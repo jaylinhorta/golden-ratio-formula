@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FORMULAS, GOLDEN_ANGLE, MOODS, PROPORTIONS, buildPalette, contrast, distance, hexToOklch, normalizeHex, oklchToHex, randomMain, textOn } from '../src/terna.js';
+import { FORMULAS, GOLDEN_ANGLE, MOODS, PROPORTIONS, buildPalette, contrast, distance, grade, hexToOklch, normalizeHex, oklchToHex, randomMain, textOn } from '../src/terna.js';
 
 // Every formula, mood and target over a spread of the RGB cube, plus black, white and gray.
 const steps = ['00', '55', '7A', 'AA', 'FF'];
 const mains = steps.flatMap(r => steps.flatMap(g => steps.map(b => `#${r}${g}${b}`)));
-/** @param {(p: any, info: any) => void} check */
+/** @type {{ palette: any, info: any }[]} */
+const all = [];
+/** Builds them once and shares them between tests. @param {(p: any, info: any) => void} check */
 function everyPalette(check) {
-  for (const main of mains) for (const formula of Object.keys(FORMULAS)) for (const mood of Object.keys(MOODS)) for (const target of [3, 4.5]) {
-    check(buildPalette(main, { formula, mood, target }), { main, formula, mood, target });
+  if (!all.length) for (const main of mains) for (const formula of Object.keys(FORMULAS)) for (const mood of Object.keys(MOODS)) for (const target of [3, 4.5]) {
+    all.push({ palette: buildPalette(main, { formula, mood, target }), info: { main, formula, mood, target } });
   }
+  for (const { palette, info } of all) check(palette, info);
 }
 
 test('contrast matches the WCAG reference values', () => {
@@ -22,6 +25,30 @@ test('hex to OKLCH matches the reference for pure red and survives the round tri
   const red = hexToOklch('#FF0000');
   assert.ok(Math.abs(red.L - 0.628) < 0.001 && Math.abs(red.C - 0.2577) < 0.001 && Math.abs(red.H - 29.23) < 0.05);
   for (const hex of mains) assert.equal(oklchToHex(hexToOklch(hex)), hex);
+});
+
+test('OKLCH matches the CSS Color 4 matrices: white is L 1 with a powerless hue', () => {
+  const white = hexToOklch('#FFFFFF');
+  assert.ok(Math.abs(white.L - 1) < 1e-9 && white.C <= 0.000004 && white.H === 0);
+});
+
+test('gamut mapping follows CSS Color 4: lightness and hue hold, chroma drops', () => {
+  assert.equal(oklchToHex({ L: 1.2, C: 0.3, H: 40 }), '#FFFFFF');
+  assert.equal(oklchToHex({ L: -0.1, C: 0.3, H: 40 }), '#000000');
+  for (let H = 0; H < 360; H += 15) for (const L of [0.25, 0.5, 0.75, 0.9]) {
+    const got = hexToOklch(oklchToHex({ L, C: 0.4, H }));
+    // One just noticeable difference (0.02), plus the rounding of 8-bit HEX.
+    assert.ok(Math.abs(got.L - L) <= 0.023, `L ${L} H ${H} got ${got.L}`);
+    const turn = Math.abs(((got.H - H + 540) % 360) - 180);
+    assert.ok(2 * got.C * Math.sin((turn * Math.PI) / 360) <= 0.025, `H ${H} L ${L} got ${got.H}`);
+    assert.ok(got.C < 0.4);
+  }
+});
+
+test('thresholds are compared without rounding: 4.499 is not 4.5', () => {
+  assert.equal(grade(4.499), 'large');
+  assert.equal(grade(4.5), 'text');
+  assert.equal(grade(2.999), 'decor');
 });
 
 test('normalizeHex accepts short and long HEX and rejects the rest', () => {

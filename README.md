@@ -12,10 +12,10 @@ Sin dependencias.
 import { buildPalette, contrast, textOn } from './src/terna.js';
 
 const p = buildPalette('#1F4D3A', { formula: 'golden', mood: 'balanced', target: 3 });
-// { main: '#1F4D3A', second: '#DFDAEA', accent: '#C68C00' }
+// { main: '#1F4D3A', second: '#DFDAEA', accent: '#CC8900' }
 
 contrast(p.main, p.accent); // 3.28
-textOn(p.accent);           // '#171005'
+textOn(p.accent);           // '#181005'
 ```
 
 | Opción | Valores |
@@ -36,6 +36,15 @@ Las pruebas lo comprueban en 4,500 combinaciones:
 ```bash
 npm test
 ```
+
+## Normas que sigue
+
+| Norma del W3C | Qué usa Terna |
+|---|---|
+| [WCAG 2.2](https://www.w3.org/TR/WCAG22/) (Recomendación) | Fórmula de contraste y metas: 4.5:1 para texto (1.4.3), 3:1 para texto grande, íconos y controles (1.4.3 y 1.4.11). Se compara sin redondear: 4.499 no llega a 4.5. |
+| [CSS Color 4](https://www.w3.org/TR/css-color-4/) (borrador de Candidate Recommendation) | Conversión a OKLCH, tono sin efecto en grises, diferencia de color (ΔEOK) y ajuste a los colores que la pantalla puede mostrar (sección 14.2.2). |
+
+La proporción áurea y las armonías no son normas del W3C: son criterio de diseño.
 
 ## Qué no garantiza
 

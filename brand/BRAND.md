@@ -30,7 +30,7 @@ Paleta hecha con la propia herramienta: `#1F4D3A`, Ángulo áureo, Balanceado.
 |---|---|---|
 | Main | `#1F4D3A` | `#F3FDF8` |
 | Second | `#DFDAEA` | `#130F1A` |
-| Accent | `#C68C00` | `#171005` |
+| Accent | `#CC8900` | `#181005` |
 
 ## Letra
 

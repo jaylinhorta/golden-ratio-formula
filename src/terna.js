@@ -1,6 +1,11 @@
 // Terna · color engine. Three colors (main, second, accent) from one, with no dependencies.
-// Hue and lightness are worked out in OKLCH, where equal steps look equal to the eye.
-// Contrast is always measured on the final HEX with the WCAG 2.2 formula.
+// Hue and lightness are worked out in OKLCH, where equal steps look close to equal to the eye.
+//
+// Standards (W3C):
+// - Color conversion, powerless hue, color difference and gamut mapping: CSS Color Module Level 4
+//   https://www.w3.org/TR/css-color-4/ (matrices from its sample code, section 14.2.2 for gamut mapping)
+// - Contrast ratio and thresholds: WCAG 2.2, https://www.w3.org/TR/WCAG22/ (1.4.3 and 1.4.11),
+//   always measured on the final HEX and compared without rounding.
 
 /** @typedef {{ L: number, C: number, H: number }} Oklch */
 /** @typedef {'golden'|'complementary'|'split'|'triadic'|'analogous'|'mono'} FormulaId */
@@ -53,60 +58,96 @@ export function normalizeHex(input) {
 /** @param {string} hex @returns {number[]} */
 const hexToLinear = hex => [1, 3, 5].map(i => toLinear(parseInt(hex.slice(i, i + 2), 16) / 255));
 
-/** @param {string} hex @returns {Oklch} */
+/** @typedef {number[][]} Matrix */
+/** @param {Matrix} m @param {number[]} v */
+const multiply = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
+
+const LIN_SRGB_TO_XYZ = [
+  [506752 / 1228815, 87881 / 245763, 12673 / 70218],
+  [87098 / 409605, 175762 / 245763, 12673 / 175545],
+  [7918 / 409605, 87881 / 737289, 1001167 / 1053270],
+];
+const XYZ_TO_LIN_SRGB = [
+  [12831 / 3959, -329 / 214, -1974 / 3959],
+  [-851781 / 878810, 1648619 / 878810, 36519 / 878810],
+  [705 / 12673, -2585 / 12673, 705 / 667],
+];
+const XYZ_TO_LMS = [
+  [0.819022437996703, 0.3619062600528904, -0.1288737815209879],
+  [0.0329836539323885, 0.9292868615863434, 0.0361446663506424],
+  [0.0481771893596242, 0.2642395317527308, 0.6335478284694309],
+];
+const LMS_TO_OKLAB = [
+  [0.210454268309314, 0.7936177747023054, -0.0040720430116193],
+  [1.9779985324311684, -2.42859224204858, 0.450593709617411],
+  [0.0259040424655478, 0.7827717124575296, -0.8086757549230774],
+];
+const LMS_TO_XYZ = [
+  [1.2268798758459243, -0.5578149944602171, 0.2813910456659647],
+  [-0.0405757452148008, 1.112286803280317, -0.0717110580655164],
+  [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816],
+];
+const OKLAB_TO_LMS = [
+  [1, 0.3963377773761749, 0.2158037573099136],
+  [1, -0.1055613458156586, -0.0638541728258133],
+  [1, -0.0894841775298119, -1.2914855480194092],
+];
+
+/** At or below this chroma an OKLCH hue is powerless: it carries no information. */
+const POWERLESS_HUE = 0.000004;
+
+const linearToOklab = (/** @type {number[]} */ rgb) => multiply(LMS_TO_OKLAB, multiply(XYZ_TO_LMS, multiply(LIN_SRGB_TO_XYZ, rgb)).map(Math.cbrt));
+const oklabToLinear = (/** @type {number[]} */ lab) => multiply(XYZ_TO_LIN_SRGB, multiply(LMS_TO_XYZ, multiply(OKLAB_TO_LMS, lab).map(v => v ** 3)));
+const oklchToOklab = (/** @type {Oklch} */ { L, C, H }) => [L, C * Math.cos((H * Math.PI) / 180), C * Math.sin((H * Math.PI) / 180)];
+/** deltaEOK. @param {number[]} a @param {number[]} b */
+const deltaEOK = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** A powerless hue is returned as 0. @param {string} hex @returns {Oklch} */
 export function hexToOklch(hex) {
-  const [r, g, b] = hexToLinear(hex);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-  return {
-    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    C: Math.hypot(A, B),
-    H: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360,
-  };
+  const [L, a, b] = linearToOklab(hexToLinear(hex));
+  const C = Math.hypot(a, b);
+  return { L, C, H: C <= POWERLESS_HUE ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
 }
 
-/** How different two colors look: distance in OKLab, 0 is identical. @param {string} a @param {string} b */
-export function distance(a, b) {
-  const x = hexToOklch(a), y = hexToOklch(b);
-  const chroma = x.C ** 2 + y.C ** 2 - 2 * x.C * y.C * Math.cos(((x.H - y.H) * Math.PI) / 180);
-  return Math.sqrt((x.L - y.L) ** 2 + Math.max(0, chroma));
-}
+/** How different two colors look (deltaEOK): 0 is identical, 0.02 is just noticeable.
+ * @param {string} a @param {string} b */
+export const distance = (a, b) => deltaEOK(linearToOklab(hexToLinear(a)), linearToOklab(hexToLinear(b)));
 
-/** @param {Oklch} c @returns {number[]} */
-function oklchToLinear({ L, C, H }) {
-  const a = C * Math.cos((H * Math.PI) / 180), b = C * Math.sin((H * Math.PI) / 180);
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  return [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  ];
-}
+// Allows for floating point noise only.
+const inGamut = (/** @type {number[]} */ rgb) => rgb.every(v => v >= -1e-9 && v <= 1 + 1e-9);
+const clip = (/** @type {number[]} */ rgb) => rgb.map(v => Math.min(1, Math.max(0, v)));
 
-const inGamut = (/** @type {Oklch} */ c) => oklchToLinear(c).every(v => v >= -1e-5 && v <= 1 + 1e-5);
-
-/** Highest chroma up to `wanted` that a screen (sRGB) can show at this lightness and hue.
- * @param {number} L @param {number} H @param {number} wanted */
-function fitChroma(L, H, wanted) {
-  if (inGamut({ L, C: wanted, H })) return wanted;
-  let lo = 0, hi = wanted;
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) / 2;
-    if (inGamut({ L, C: mid, H })) lo = mid; else hi = mid;
+/** CSS Color 4, "Binary Search Gamut Mapping with Local MINDE", with sRGB as the destination.
+ * Keeps lightness and hue, and lowers chroma only as far as a screen needs.
+ * @param {Oklch} color @returns {number[]} linear sRGB */
+function mapToSrgb(color) {
+  if (color.L >= 1) return [1, 1, 1];
+  if (color.L <= 0) return [0, 0, 0];
+  const JND = 0.02, epsilon = 0.0001;
+  let lab = oklchToOklab(color), rgb = oklabToLinear(lab);
+  if (inGamut(rgb)) return clip(rgb);
+  let clipped = clip(rgb);
+  if (deltaEOK(linearToOklab(clipped), lab) < JND) return clipped;
+  let min = 0, max = color.C, minInGamut = true;
+  while (max - min > epsilon) {
+    const C = (min + max) / 2;
+    lab = oklchToOklab({ ...color, C });
+    rgb = oklabToLinear(lab);
+    if (minInGamut && inGamut(rgb)) { min = C; continue; }
+    clipped = clip(rgb);
+    const E = deltaEOK(linearToOklab(clipped), lab);
+    if (E < JND) {
+      if (JND - E < epsilon) return clipped;
+      minInGamut = false;
+      min = C;
+    } else max = C;
   }
-  return lo;
+  return clipped;
 }
 
 /** @param {Oklch} c @returns {string} */
-export function oklchToHex({ L, C, H }) {
-  return '#' + oklchToLinear({ L, C: fitChroma(L, H, C), H })
-    .map(v => Math.round(toGamma(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0'))
-    .join('').toUpperCase();
+export function oklchToHex(c) {
+  return '#' + mapToSrgb(c).map(v => Math.round(toGamma(v) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
 // ---------- contrast ----------
@@ -146,6 +187,7 @@ export function buildPalette(mainHex, { formula = 'golden', mood = 'balanced', t
   const main = normalizeHex(mainHex);
   if (!main) throw new Error(`Not a HEX color: ${mainHex}`);
   const base = hexToOklch(main);
+  // Wider than the powerless limit on purpose: a tint this faint reads as gray, so second stays gray too.
   const isGray = base.C < 0.015;
   const turn = FORMULAS[formula], strength = MOODS[mood];
 
@@ -159,17 +201,18 @@ export function buildPalette(mainHex, { formula = 'golden', mood = 'balanced', t
   // with the most color that also separates from second.
   let second = main, top = -Infinity;
   let accent = contrast(main, '#FFFFFF') > contrast(main, '#000000') ? '#FFFFFF' : '#000000';
+  const accents = Array.from({ length: 101 }, (_, i) => oklchToHex({ L: i / 100, C: wanted, H: accentHue }))
+    .filter(hex => contrast(hex, main) >= target)
+    .map(hex => ({ hex, ...hexToOklch(hex) }));
   for (const end of ends) {
     const candidate = oklchToHex({
       L: base.L + (end - base.L) * (1 - 1 / PHI ** 4),
       C: isGray ? 0 : Math.min(base.C, 0.16) * strength.second,
       H: base.H + turn.second,
     });
-    for (let i = 0; i <= 100; i++) {
-      const L = i / 100, C = fitChroma(L, accentHue, wanted), hex = oklchToHex({ L, C, H: accentHue });
-      if (contrast(hex, main) < target) continue;
+    for (const { hex, L, C } of accents) {
       const tooClose = Math.max(0, 0.16 - distance(hex, candidate)) / 0.16;
-      const score = (wanted ? C / wanted : 0) + 0.6 * Math.min(contrast(hex, candidate), 3) / 3 - 0.8 * Math.abs(L - 0.68) - 3 * tooClose;
+      const score = (wanted ? Math.min(1, C / wanted) : 0) + 0.6 * Math.min(contrast(hex, candidate), 3) / 3 - 0.8 * Math.abs(L - 0.68) - 3 * tooClose;
       if (score > top) { top = score; accent = hex; second = candidate; }
     }
   }
