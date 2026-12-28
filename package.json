@@ -1,0 +1,9 @@
+{
+  "name": "terna",
+  "version": "1.0.0",
+  "description": "Three-color palettes (main, second, accent) from the golden ratio and classic color harmonies.",
+  "type": "module",
+  "private": true,
+  "exports": "./src/terna.js",
+  "scripts": { "test": "node --test" }
+}
